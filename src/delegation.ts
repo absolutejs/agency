@@ -1,5 +1,6 @@
 import { AgencyRefusedError } from "./errors";
 import type { ActionRequestInput, Money } from "./types";
+import { watchAgencyCalls } from "./healthLog";
 
 export type AgentDelegation = {
   audience: string;
@@ -101,6 +102,10 @@ export const createAgentDelegationAuthority = (options: {
   now?: () => number;
   store: AgentDelegationStore;
 }) => {
+  // Recorded for `@absolutejs/agency/health`.
+  const store = watchAgencyCalls("delegations", options.store, {
+    prefix: "store.",
+  });
   const now = options.now ?? Date.now;
   const issue = async (input: AgentDelegationInput) => {
     validate(input);
@@ -119,7 +124,7 @@ export const createAgentDelegationAuthority = (options: {
       depth: 0,
       issuedAt,
     };
-    await options.store.save(grant);
+    await store.save(grant);
     return clone(grant);
   };
 
@@ -128,7 +133,7 @@ export const createAgentDelegationAuthority = (options: {
     input: Omit<AgentDelegationInput, "parentDelegationId">,
   ) => {
     validate(input);
-    const parent = await options.store.get(parentDelegationId);
+    const parent = await store.get(parentDelegationId);
     if (!parent) throw new AgencyRefusedError("Unknown parent delegation");
     const current = now();
     if (parent.revokedAt || parent.expiresAt <= current)
@@ -169,7 +174,7 @@ export const createAgentDelegationAuthority = (options: {
       issuedAt: current,
       parentDelegationId,
     };
-    await options.store.save(grant);
+    await store.save(grant);
     return clone(grant);
   };
 
@@ -181,7 +186,7 @@ export const createAgentDelegationAuthority = (options: {
       if (seen.has(id))
         throw new AgencyRefusedError("Delegation chain contains a cycle");
       seen.add(id);
-      const grant = await options.store.get(id);
+      const grant = await store.get(id);
       if (!grant) throw new AgencyRefusedError("Unknown delegation");
       if (grant.revokedAt || grant.expiresAt <= now())
         throw new AgencyRefusedError("Delegation is inactive");
@@ -226,8 +231,7 @@ export const createAgentDelegationAuthority = (options: {
     assertAllows,
     delegate,
     issue,
-    listForAgent: options.store.listForAgent,
-    revoke: (delegationId: string) =>
-      options.store.revokeTree(delegationId, now()),
+    listForAgent: store.listForAgent,
+    revoke: (delegationId: string) => store.revokeTree(delegationId, now()),
   };
 };

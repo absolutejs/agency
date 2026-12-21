@@ -1,4 +1,10 @@
 import { AgencyRefusedError } from "./errors";
+import {
+  recordAgencyFailure,
+  recordAgencyRevocation,
+  recordAgencySuccess,
+  watchAgencyCalls,
+} from "./healthLog";
 export type AgentControlItem = {
   expiresAt?: number;
   id: string;
@@ -50,7 +56,21 @@ export const createAgentControlPlane = ({
   sources: ReadonlyArray<AgentControlSource>;
   store: AgentControlStore;
 }) => {
-  const status = async (agentId: string) => store.getKillSwitch(agentId);
+  // Recorded for `@absolutejs/agency/health`.
+  const watchedStore = watchAgencyCalls("control", store, {
+    prefix: "store.",
+  });
+  /* Each source's inventory answer, by name. Revokes are kept apart, so a
+   * source that didn't revoke stays failing until it does. */
+  const recordInventory = (
+    settled: ReadonlyArray<PromiseSettledResult<unknown>>,
+  ) =>
+    settled.forEach((result, index) => {
+      const key = `${sources[index]?.name ?? "unknown"}.inventory`;
+      if (result.status === "fulfilled") recordAgencySuccess("control", key);
+      else recordAgencyFailure("control", key, result.reason);
+    });
+  const status = async (agentId: string) => watchedStore.getKillSwitch(agentId);
 
   const assertActive = async (agentId: string) => {
     const killSwitch = await status(agentId);
@@ -65,6 +85,7 @@ export const createAgentControlPlane = ({
         source: source.name,
       })),
     );
+    recordInventory(settled);
     return {
       agentId,
       items: settled.flatMap((result) =>
@@ -103,12 +124,18 @@ export const createAgentControlPlane = ({
       reason,
     };
     // Fail closed immediately. Downstream cleanup may take longer or fail.
-    await store.setKillSwitch(killSwitch);
+    await watchedStore.setKillSwitch(killSwitch);
     const settled = await Promise.allSettled(
       sources.map(async (source) => ({
         revoked: await source.revoke(agentId, reason),
         source: source.name,
       })),
+    );
+    settled.forEach((result, index) =>
+      recordAgencyRevocation(
+        sources[index]?.name ?? "unknown",
+        result.status === "rejected" ? result.reason : undefined,
+      ),
     );
 
     return {
@@ -131,7 +158,7 @@ export const createAgentControlPlane = ({
   return {
     assertActive,
     inventory,
-    restore: store.clearKillSwitch,
+    restore: watchedStore.clearKillSwitch,
     revoke,
     status,
   };

@@ -1,4 +1,5 @@
 import { AgencyRefusedError } from "./errors";
+import { recordAgencyCall, watchAgencyCalls } from "./healthLog";
 import { actionBinding, canonicalJson, digest } from "./canonical";
 import type {
   ActionApproval,
@@ -44,9 +45,26 @@ export const createAgency = ({
   policy,
   store,
 }: AgencyOptions) => {
+  /* Recorded for `@absolutejs/agency/health`. A refusal is Agency working;
+   * a deny decision is a returned value, not an error. */
+  const refused = (error: unknown) => error instanceof AgencyRefusedError;
+  const watchedStore = watchAgencyCalls("store", store, { prefix: "store." });
+  const watchedPolicy = watchAgencyCalls("policy", policy, {
+    prefix: "policy.",
+    skip: refused,
+  });
+  const watchedEmit =
+    emit === undefined
+      ? undefined
+      : (event: Parameters<typeof emit>[0]) =>
+          recordAgencyCall("events", "emit", () => emit(event));
   const decide = async (action: ActionRequest, approval?: ActionApproval) => {
-    const decision = await policy.evaluate({ action, approval, now: now() });
-    await emit?.({
+    const decision = await watchedPolicy.evaluate({
+      action,
+      approval,
+      now: now(),
+    });
+    await watchedEmit?.({
       actionId: action.actionId,
       decision,
       type: "action.decided",
@@ -78,9 +96,9 @@ export const createAgency = ({
       createdAt,
       inputDigest: await digest(input.input ?? null),
     };
-    await store.saveAction(action);
+    await watchedStore.saveAction(action);
     const persisted = required(
-      await store.getAction(actionId),
+      await watchedStore.getAction(actionId),
       "Action was not persisted",
     );
     if (!sameActionRequest(persisted, action))
@@ -90,7 +108,7 @@ export const createAgency = ({
     if (persisted.createdAt !== action.createdAt) {
       return { action: persisted, decision: await decide(persisted) };
     }
-    await emit?.({ action, type: "action.requested" });
+    await watchedEmit?.({ action, type: "action.requested" });
 
     return { action, decision: await decide(action) };
   };
@@ -108,8 +126,11 @@ export const createAgency = ({
     conditions?: Record<string, unknown>;
     state?: unknown;
   }) => {
-    const action = required(await store.getAction(actionId), "Unknown action");
-    if ((await store.getRejection(actionId)) !== undefined)
+    const action = required(
+      await watchedStore.getAction(actionId),
+      "Unknown action",
+    );
+    if ((await watchedStore.getRejection(actionId)) !== undefined)
       throw new AgencyRefusedError("Action has already been decided");
     const approvedAt = now();
     if (approvedUntil <= approvedAt)
@@ -124,13 +145,13 @@ export const createAgency = ({
       conditions,
       state,
     };
-    if (!(await store.saveApproval(approval))) {
-      const existing = await store.getApproval(actionId);
+    if (!(await watchedStore.saveApproval(approval))) {
+      const existing = await watchedStore.getApproval(actionId);
       if (existing !== undefined && sameApproval(existing, approval))
         return existing;
       throw new AgencyRefusedError("Action has already been decided");
     }
-    await emit?.({ actionId, approval, type: "action.approved" });
+    await watchedEmit?.({ actionId, approval, type: "action.approved" });
 
     return approval;
   };
@@ -146,7 +167,10 @@ export const createAgency = ({
     rejectedBy: string;
     state?: unknown;
   }) => {
-    const action = required(await store.getAction(actionId), "Unknown action");
+    const action = required(
+      await watchedStore.getAction(actionId),
+      "Unknown action",
+    );
     if (reason.trim() === "")
       throw new AgencyRefusedError("Rejection reason is required");
     const rejection: ActionRejection = {
@@ -158,16 +182,19 @@ export const createAgency = ({
       rejectionId: `rej_${crypto.randomUUID()}`,
       state,
     };
-    if (!(await store.saveRejection(rejection)))
+    if (!(await watchedStore.saveRejection(rejection)))
       throw new AgencyRefusedError("Action has already been decided");
-    await emit?.({ actionId, rejection, type: "action.rejected" });
+    await watchedEmit?.({ actionId, rejection, type: "action.rejected" });
 
     return rejection;
   };
 
   const issueLease = async (actionId: string) => {
-    const action = required(await store.getAction(actionId), "Unknown action");
-    const rejection = await store.getRejection(actionId);
+    const action = required(
+      await watchedStore.getAction(actionId),
+      "Unknown action",
+    );
+    const rejection = await watchedStore.getRejection(actionId);
     if (rejection !== undefined) {
       if (rejection.bindingDigest !== (await actionBinding(action)))
         throw new AgencyRefusedError(
@@ -177,7 +204,7 @@ export const createAgency = ({
     }
     await control?.assertActive(action.actor.agentId);
     const delegation = await delegations?.assertAllows(action);
-    const approval = await store.getApproval(actionId);
+    const approval = await watchedStore.getApproval(actionId);
     const currentTime = now();
     if (action.expiresAt !== undefined && action.expiresAt <= currentTime) {
       throw new AgencyRefusedError("Action request has expired");
@@ -209,8 +236,8 @@ export const createAgency = ({
       leaseId: `lease_${crypto.randomUUID()}`,
       maximumUses: 1,
     };
-    await store.saveLease(lease);
-    await emit?.({ actionId, lease, type: "action.lease-issued" });
+    await watchedStore.saveLease(lease);
+    await watchedEmit?.({ actionId, lease, type: "action.lease-issued" });
 
     return lease;
   };
@@ -227,11 +254,11 @@ export const createAgency = ({
     run: () => Promise<Result> | Result;
   }) => {
     const lease = required(
-      await store.getLease(leaseId),
+      await watchedStore.getLease(leaseId),
       "Unknown execution lease",
     );
     const action = required(
-      await store.getAction(lease.actionId),
+      await watchedStore.getAction(lease.actionId),
       "Unknown action",
     );
     await control?.assertActive(action.actor.agentId);
@@ -244,7 +271,7 @@ export const createAgency = ({
         "Execution lease is not bound to the current action",
       );
     }
-    if (!(await store.consumeLease(leaseId, startedAt))) {
+    if (!(await watchedStore.consumeLease(leaseId, startedAt))) {
       throw new AgencyRefusedError("Execution lease has already been consumed");
     }
     let result: Result;
@@ -274,16 +301,16 @@ export const createAgency = ({
         startedAt,
         status: "failed",
       };
-      await store.saveReceipt(receipt);
-      await emit?.({
+      await watchedStore.saveReceipt(receipt);
+      await watchedEmit?.({
         actionId: action.actionId,
         receipt,
         type: "action.completed",
       });
       throw error;
     }
-    await store.saveReceipt(receipt);
-    await emit?.({
+    await watchedStore.saveReceipt(receipt);
+    await watchedEmit?.({
       actionId: action.actionId,
       receipt,
       type: "action.completed",
@@ -293,11 +320,11 @@ export const createAgency = ({
   };
 
   const inspect = async (actorId?: string) => ({
-    actions: await store.listActions(actorId),
-    approvals: await store.listApprovals(actorId),
-    leases: await store.listLeases(actorId),
-    receipts: await store.listReceipts(actorId),
-    rejections: await store.listRejections(actorId),
+    actions: await watchedStore.listActions(actorId),
+    approvals: await watchedStore.listApprovals(actorId),
+    leases: await watchedStore.listLeases(actorId),
+    receipts: await watchedStore.listReceipts(actorId),
+    rejections: await watchedStore.listRejections(actorId),
   });
 
   return { approve, execute, inspect, issueLease, reject, request };

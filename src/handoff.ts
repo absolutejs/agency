@@ -1,6 +1,7 @@
 import { AgencyRefusedError } from "./errors";
 import { canonicalJson } from "./canonical";
 import type { Money } from "./types";
+import { recordAgencyCall } from "./healthLog";
 
 export type AgentHandoffClaims = {
   action: string;
@@ -109,7 +110,9 @@ export const signAgentHandoffWith = async ({
     ...claims,
     version: "absolute.agent-handoff/1",
   };
-  const signature = await signer.sign(payloadFor(versioned, signer.keyId));
+  const signature = await recordAgencyCall("handoff", "signer.sign", () =>
+    signer.sign(payloadFor(versioned, signer.keyId)),
+  );
   return {
     algorithm: signer.algorithm,
     claims: versioned,
@@ -138,17 +141,21 @@ export const verifyAgentHandoffWith = async ({
   if (handoff.claims.expiresAt <= now())
     throw new AgencyRefusedError("Agent handoff has expired");
   if (
-    !(await verifier.verify({
-      algorithm: handoff.algorithm,
-      keyId: handoff.keyId,
-      payload: payloadFor(handoff.claims, handoff.keyId),
-      signature: decode(handoff.signature),
-    }))
+    !(await recordAgencyCall("handoff", "verifier.verify", () =>
+      verifier.verify({
+        algorithm: handoff.algorithm,
+        keyId: handoff.keyId,
+        payload: payloadFor(handoff.claims, handoff.keyId),
+        signature: decode(handoff.signature),
+      }),
+    ))
   ) {
     throw new AgencyRefusedError("Invalid agent handoff signature");
   }
   if (
-    !(await replayStore.consume(handoff.claims.nonce, handoff.claims.expiresAt))
+    !(await recordAgencyCall("handoff", "replay-store.consume", () =>
+      replayStore.consume(handoff.claims.nonce, handoff.claims.expiresAt),
+    ))
   ) {
     throw new AgencyRefusedError("Agent handoff has already been consumed");
   }
@@ -203,7 +210,9 @@ export const verifyAgentHandoff = async ({
   if (!constantTimeEqual(actualBytes, expectedBytes))
     throw new AgencyRefusedError("Invalid agent handoff signature");
   if (
-    !(await replayStore.consume(handoff.claims.nonce, handoff.claims.expiresAt))
+    !(await recordAgencyCall("handoff", "replay-store.consume", () =>
+      replayStore.consume(handoff.claims.nonce, handoff.claims.expiresAt),
+    ))
   )
     throw new AgencyRefusedError("Agent handoff has already been consumed");
 

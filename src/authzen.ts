@@ -28,7 +28,12 @@ export type AuthzenClientOptions = {
   authorization?: string | (() => Promise<string> | string);
   evaluationEndpoint: string;
   fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  /** How long one evaluation may take before it fails. Default 10 s: a
+   *  decision point that never answers would otherwise hold every action. */
+  timeoutMs?: number;
 };
+
+const DEFAULT_TIMEOUT_MS = 10_000;
 
 const toSubject = (action: ActionRequest): AuthzenEntity => ({
   id: action.actor.userId,
@@ -125,6 +130,7 @@ export const createAuthzenPolicyDecisionPoint = ({
   authorization,
   evaluationEndpoint,
   fetch: fetchImplementation = globalThis.fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 }: AuthzenClientOptions): PolicyDecisionPoint => ({
   evaluate: async ({ action, approval, now }) => {
     const credential =
@@ -138,9 +144,14 @@ export const createAuthzenPolicyDecisionPoint = ({
         "content-type": "application/json",
       },
       method: "POST",
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok)
-      throw new Error(`AuthZEN evaluation failed (${response.status})`);
+      // The status, for health checks: a refused key fails at once.
+      throw Object.assign(
+        new Error(`AuthZEN evaluation failed (${response.status})`),
+        { status: response.status },
+      );
     const body = (await response.json()) as AuthzenEvaluationResponse;
 
     return decisionFromAuthzen(body, now);

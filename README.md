@@ -140,6 +140,38 @@ Security invariants:
 - Successful and failed executions produce receipts.
 - The default policy helper is deny-all; permissive policy is explicit.
 
+## Health checks
+
+`@absolutejs/agency/health` gives checks for `@absolutejs/health` (an
+optional peer):
+
+```ts
+import { createHealthChecker } from "@absolutejs/health";
+import { createAgencyHealthChecks } from "@absolutejs/agency/health";
+
+const checker = createHealthChecker({ checks: createAgencyHealthChecks() });
+```
+
+| Check                | Fails when                                                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `agency_store`       | The action store keeps failing. Missing tables fail at once.                                                         |
+| `agency_policy`      | The policy decision point keeps failing or timing out. A refused key fails at once. A deny decision doesn't count.   |
+| `agency_events`      | The event sink keeps failing (each failure also fails the call that emitted it).                                     |
+| `agency_control`     | The kill-switch store or a control source's inventory keeps failing.                                                 |
+| `agency_delegations` | The delegation store keeps failing.                                                                                  |
+| `agency_handoff`     | The handoff signer, verifier or replay store keeps failing. A handoff that doesn't verify doesn't count.             |
+| `agency_revocation`  | A control source's last revoke failed. Fails at once and stays failed, however long ago, until a revoke there works. |
+
+`createAgency`, `createAgentControlPlane`, `createAgentDelegationAuthority`
+and the handoff functions record their calls; nothing to wire. Refusals
+(`AgencyRefusedError`) never count. Messages carry dependency, method and
+control-source names only, never an action, agent, user or reason. Options:
+`windowMs` (15 min), `failAfter` (3), `graceMs` (2 min), `exclude`,
+`describe`, `group`.
+
+`createAuthzenPolicyDecisionPoint` now gives up on an evaluation after
+`timeoutMs` (default 10 s), and its error carries the HTTP `status`.
+
 ## License
 
 Business Source License 1.1. Production use is free except offering it as a competing hosted AI agent authorization, tool-permission or human-approval service; see the Additional Use Grant in [LICENSE](./LICENSE). Converts to Apache 2.0 on December 9, 2030.
