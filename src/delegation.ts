@@ -1,3 +1,4 @@
+import { AgencyRefusedError } from "./errors";
 import type { ActionRequestInput, Money } from "./types";
 
 export type AgentDelegation = {
@@ -64,7 +65,7 @@ export const createMemoryAgentDelegationStore = (): AgentDelegationStore => {
     },
     save: async (grant) => {
       if (grants.has(grant.delegationId))
-        throw new Error("Delegation already exists");
+        throw new AgencyRefusedError("Delegation already exists");
       grants.set(grant.delegationId, clone(grant));
     },
   };
@@ -89,9 +90,9 @@ const validate = (grant: AgentDelegationInput) => {
     grant.effects.length === 0 ||
     grant.resourceTypes.length === 0
   )
-    throw new Error("Delegation is missing required boundaries");
+    throw new AgencyRefusedError("Delegation is missing required boundaries");
   if (!validMoney(grant.spendLimit))
-    throw new Error("Invalid delegation spend limit");
+    throw new AgencyRefusedError("Invalid delegation spend limit");
 };
 
 export const createAgentDelegationAuthority = (options: {
@@ -105,11 +106,13 @@ export const createAgentDelegationAuthority = (options: {
     validate(input);
     const issuedAt = now();
     if (input.parentDelegationId)
-      throw new Error("Use delegate() to issue a child delegation");
+      throw new AgencyRefusedError(
+        "Use delegate() to issue a child delegation",
+      );
     if (input.audience !== options.audience)
-      throw new Error("Delegation audience mismatch");
+      throw new AgencyRefusedError("Delegation audience mismatch");
     if (input.expiresAt <= issuedAt)
-      throw new Error("Delegation must expire in the future");
+      throw new AgencyRefusedError("Delegation must expire in the future");
     const grant: AgentDelegation = {
       ...clone(input),
       delegationId: `dlg_${crypto.randomUUID()}`,
@@ -126,18 +129,20 @@ export const createAgentDelegationAuthority = (options: {
   ) => {
     validate(input);
     const parent = await options.store.get(parentDelegationId);
-    if (!parent) throw new Error("Unknown parent delegation");
+    if (!parent) throw new AgencyRefusedError("Unknown parent delegation");
     const current = now();
     if (parent.revokedAt || parent.expiresAt <= current)
-      throw new Error("Parent delegation is inactive");
+      throw new AgencyRefusedError("Parent delegation is inactive");
     if (parent.depth + 1 > (options.maxDepth ?? 8))
-      throw new Error("Delegation depth exceeded");
+      throw new AgencyRefusedError("Delegation depth exceeded");
     if (
       input.issuerAgentId !== parent.subjectAgentId ||
       input.userId !== parent.userId ||
       input.audience !== parent.audience
     )
-      throw new Error("Child delegation changed identity or audience");
+      throw new AgencyRefusedError(
+        "Child delegation changed identity or audience",
+      );
     if (
       input.expiresAt > parent.expiresAt ||
       !subset(input.scopes, parent.scopes) ||
@@ -146,14 +151,16 @@ export const createAgentDelegationAuthority = (options: {
       (parent.resourceIds &&
         (!input.resourceIds || !subset(input.resourceIds, parent.resourceIds)))
     )
-      throw new Error("Child delegation escalates parent authority");
+      throw new AgencyRefusedError(
+        "Child delegation escalates parent authority",
+      );
     if (parent.spendLimit) {
       if (
         !input.spendLimit ||
         input.spendLimit.currency !== parent.spendLimit.currency ||
         input.spendLimit.amountMinor > parent.spendLimit.amountMinor
       )
-        throw new Error("Child delegation escalates spend");
+        throw new AgencyRefusedError("Child delegation escalates spend");
     }
     const grant: AgentDelegation = {
       ...clone(input),
@@ -171,12 +178,13 @@ export const createAgentDelegationAuthority = (options: {
     const seen = new Set<string>();
     let id: string | undefined = delegationId;
     while (id) {
-      if (seen.has(id)) throw new Error("Delegation chain contains a cycle");
+      if (seen.has(id))
+        throw new AgencyRefusedError("Delegation chain contains a cycle");
       seen.add(id);
       const grant = await options.store.get(id);
-      if (!grant) throw new Error("Unknown delegation");
+      if (!grant) throw new AgencyRefusedError("Unknown delegation");
       if (grant.revokedAt || grant.expiresAt <= now())
-        throw new Error("Delegation is inactive");
+        throw new AgencyRefusedError("Delegation is inactive");
       chain.push(grant);
       id = grant.parentDelegationId;
     }
@@ -193,15 +201,15 @@ export const createAgentDelegationAuthority = (options: {
       grant.userId !== action.actor.userId ||
       !subset(action.actor.scopes, grant.scopes)
     )
-      throw new Error("Delegation actor or audience mismatch");
+      throw new AgencyRefusedError("Delegation actor or audience mismatch");
     if (!grant.scopes.includes(action.action))
-      throw new Error("Action is outside delegated scope");
+      throw new AgencyRefusedError("Action is outside delegated scope");
     if (!action.effects.every((effect) => grant.effects.includes(effect)))
-      throw new Error("Action effect is outside delegation");
+      throw new AgencyRefusedError("Action effect is outside delegation");
     if (!grant.resourceTypes.includes(action.resource.type))
-      throw new Error("Resource type is outside delegation");
+      throw new AgencyRefusedError("Resource type is outside delegation");
     if (grant.resourceIds && !grant.resourceIds.includes(action.resource.id))
-      throw new Error("Resource is outside delegation");
+      throw new AgencyRefusedError("Resource is outside delegation");
     if (action.spend) {
       if (
         !validMoney(action.spend) ||
@@ -209,7 +217,7 @@ export const createAgentDelegationAuthority = (options: {
         action.spend.currency !== grant.spendLimit.currency ||
         action.spend.amountMinor > grant.spendLimit.amountMinor
       )
-        throw new Error("Spend is outside delegation");
+        throw new AgencyRefusedError("Spend is outside delegation");
     }
     return { expiresAt: Math.min(...chain.map(({ expiresAt }) => expiresAt)) };
   };

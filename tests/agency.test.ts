@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AgencyRefusedError,
   allowAllPolicy,
   createAgency,
   createMemoryAgencyStore,
@@ -79,6 +80,36 @@ describe("agency enforcement", () => {
         run: () => true,
       }),
     ).rejects.toThrow("already been consumed");
+  });
+
+  test("refusals are AgencyRefusedError; the action's own error passes through", async () => {
+    const store = createMemoryAgencyStore();
+    const agency = createAgency({ policy: allowAllPolicy(), store });
+    const { action } = await agency.request(input);
+    const lease = await agency.issueLease(action.actionId);
+    const own = new Error("mail server down");
+    const thrown = await agency
+      .execute({
+        executor: "mcp:messages/send",
+        leaseId: lease.leaseId,
+        run: () => {
+          throw own;
+        },
+      })
+      .catch((error: unknown) => error);
+    expect(thrown).toBe(own);
+    const refused = await agency
+      .execute({ executor: "again", leaseId: lease.leaseId, run: () => true })
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(AgencyRefusedError);
+    expect(refused).toMatchObject({
+      code: "agency-refused",
+      message: "Execution lease has already been consumed",
+      name: "AgencyRefusedError",
+    });
+    await expect(agency.issueLease("act_missing")).rejects.toBeInstanceOf(
+      AgencyRefusedError,
+    );
   });
 
   test("requires an exact-bound approval and re-evaluates policy", async () => {

@@ -1,3 +1,4 @@
+import { AgencyRefusedError } from "./errors";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   bigint,
@@ -152,7 +153,7 @@ export const createDrizzleAgencyStore = <DB extends AnyPgDatabase>(
       .from(actions)
       .where(eq(actions.action_id, actionId))
       .limit(1);
-    if (!row) throw new Error("Unknown action");
+    if (!row) throw new AgencyRefusedError("Unknown action");
     return row.actorId;
   };
 
@@ -267,7 +268,7 @@ export const createDrizzleAgencyStore = <DB extends AnyPgDatabase>(
           .where(eq(actions.action_id, approval.actionId))
           .for("update")
           .limit(1);
-        if (!action) throw new Error("Unknown action");
+        if (!action) throw new AgencyRefusedError("Unknown action");
         const [existingApproval] = await transaction
           .select({ id: approvals.action_id })
           .from(approvals)
@@ -326,7 +327,7 @@ export const createDrizzleAgencyStore = <DB extends AnyPgDatabase>(
           .where(eq(actions.action_id, rejection.actionId))
           .for("update")
           .limit(1);
-        if (!action) throw new Error("Unknown action");
+        if (!action) throw new AgencyRefusedError("Unknown action");
         const [existingApproval] = await transaction
           .select({ id: approvals.action_id })
           .from(approvals)
@@ -496,7 +497,8 @@ export const createDrizzleAgentDelegationStore = <DB extends AnyPgDatabase>(
         })
         .onConflictDoNothing()
         .returning({ id: delegations.delegation_id });
-      if (rows.length !== 1) throw new Error("Delegation already exists");
+      if (rows.length !== 1)
+        throw new AgencyRefusedError("Delegation already exists");
     },
   };
 };

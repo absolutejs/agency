@@ -1,3 +1,4 @@
+import { AgencyRefusedError } from "./errors";
 import { digest } from "./canonical";
 import type { AgentControlStore, AgentKillSwitch } from "./control";
 import type { AgentDelegation, AgentDelegationStore } from "./delegation";
@@ -124,7 +125,8 @@ export const createPostgresAgencyStore = ({
       `SELECT actor_id FROM ${ns}.actions WHERE action_id = $1`,
       [actionId],
     );
-    if (row.rows[0] === undefined) throw new Error("Unknown action");
+    if (row.rows[0] === undefined)
+      throw new AgencyRefusedError("Unknown action");
     return row.rows[0].actor_id;
   };
 
@@ -343,7 +345,8 @@ export const createPostgresAgentDelegationStore = ({
           JSON.stringify(grant),
         ],
       );
-      if (result.rowCount !== 1) throw new Error("Delegation already exists");
+      if (result.rowCount !== 1)
+        throw new AgencyRefusedError("Delegation already exists");
     },
   };
 };

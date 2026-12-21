@@ -142,4 +142,4 @@ Security invariants:
 
 ## License
 
-MIT
+Business Source License 1.1. Production use is free except offering it as a competing hosted AI agent authorization, tool-permission or human-approval service; see the Additional Use Grant in [LICENSE](./LICENSE). Converts to Apache 2.0 on December 9, 2030.

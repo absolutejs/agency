@@ -1,3 +1,4 @@
+import { AgencyRefusedError } from "./errors";
 import { canonicalJson } from "./canonical";
 import type { Money } from "./types";
 
@@ -131,11 +132,11 @@ export const verifyAgentHandoffWith = async ({
   verifier: HandoffVerifier;
 }) => {
   if (handoff.claims.version !== "absolute.agent-handoff/1")
-    throw new Error("Unsupported handoff version");
+    throw new AgencyRefusedError("Unsupported handoff version");
   if (handoff.claims.audience !== expectedAudience)
-    throw new Error("Agent handoff audience mismatch");
+    throw new AgencyRefusedError("Agent handoff audience mismatch");
   if (handoff.claims.expiresAt <= now())
-    throw new Error("Agent handoff has expired");
+    throw new AgencyRefusedError("Agent handoff has expired");
   if (
     !(await verifier.verify({
       algorithm: handoff.algorithm,
@@ -144,12 +145,12 @@ export const verifyAgentHandoffWith = async ({
       signature: decode(handoff.signature),
     }))
   ) {
-    throw new Error("Invalid agent handoff signature");
+    throw new AgencyRefusedError("Invalid agent handoff signature");
   }
   if (
     !(await replayStore.consume(handoff.claims.nonce, handoff.claims.expiresAt))
   ) {
-    throw new Error("Agent handoff has already been consumed");
+    throw new AgencyRefusedError("Agent handoff has already been consumed");
   }
   return structuredClone(handoff.claims);
 };
@@ -189,22 +190,22 @@ export const verifyAgentHandoff = async ({
   replayStore: HandoffReplayStore;
 }) => {
   if (handoff.algorithm !== "HS256")
-    throw new Error("Unsupported handoff algorithm");
+    throw new AgencyRefusedError("Unsupported handoff algorithm");
   if (handoff.claims.version !== "absolute.agent-handoff/1")
-    throw new Error("Unsupported handoff version");
+    throw new AgencyRefusedError("Unsupported handoff version");
   if (handoff.claims.audience !== expectedAudience)
-    throw new Error("Agent handoff audience mismatch");
+    throw new AgencyRefusedError("Agent handoff audience mismatch");
   if (handoff.claims.expiresAt <= now())
-    throw new Error("Agent handoff has expired");
+    throw new AgencyRefusedError("Agent handoff has expired");
   const expected = await sign(handoff.claims, handoff.keyId, key);
   const actualBytes = new TextEncoder().encode(handoff.signature);
   const expectedBytes = new TextEncoder().encode(expected);
   if (!constantTimeEqual(actualBytes, expectedBytes))
-    throw new Error("Invalid agent handoff signature");
+    throw new AgencyRefusedError("Invalid agent handoff signature");
   if (
     !(await replayStore.consume(handoff.claims.nonce, handoff.claims.expiresAt))
   )
-    throw new Error("Agent handoff has already been consumed");
+    throw new AgencyRefusedError("Agent handoff has already been consumed");
 
   return structuredClone(handoff.claims);
 };
@@ -229,18 +230,18 @@ export const attenuateAgentHandoff = (
   child: Omit<AgentHandoffClaims, "version">,
 ) => {
   if (child.userId !== parent.userId)
-    throw new Error("Agent handoff cannot change users");
+    throw new AgencyRefusedError("Agent handoff cannot change users");
   if (child.expiresAt > parent.expiresAt)
-    throw new Error("Agent handoff cannot extend expiry");
+    throw new AgencyRefusedError("Agent handoff cannot extend expiry");
   if (child.scopes.some((scope) => !parent.scopes.includes(scope)))
-    throw new Error("Agent handoff cannot escalate scopes");
+    throw new AgencyRefusedError("Agent handoff cannot escalate scopes");
   if (parent.spendLimit !== undefined) {
     if (
       child.spendLimit === undefined ||
       child.spendLimit.currency !== parent.spendLimit.currency ||
       child.spendLimit.amountMinor > parent.spendLimit.amountMinor
     )
-      throw new Error("Agent handoff cannot escalate spend");
+      throw new AgencyRefusedError("Agent handoff cannot escalate spend");
   }
 
   return child;

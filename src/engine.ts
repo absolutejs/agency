@@ -1,3 +1,4 @@
+import { AgencyRefusedError } from "./errors";
 import { actionBinding, canonicalJson, digest } from "./canonical";
 import type {
   ActionApproval,
@@ -13,7 +14,7 @@ import type {
 const DEFAULT_LEASE_TTL_MS = 60_000;
 
 const required = <Value>(value: Value | undefined, message: string): Value => {
-  if (value === undefined) throw new Error(message);
+  if (value === undefined) throw new AgencyRefusedError(message);
 
   return value;
 };
@@ -28,10 +29,7 @@ const sameActionRequest = (left: ActionRequest, right: ActionRequest) =>
     createdAt: undefined,
   });
 
-const sameApproval = (
-  existing: ActionApproval,
-  proposed: ActionApproval,
-) =>
+const sameApproval = (existing: ActionApproval, proposed: ActionApproval) =>
   existing.approvedBy === proposed.approvedBy &&
   existing.bindingDigest === proposed.bindingDigest &&
   canonicalJson(existing.conditions) === canonicalJson(proposed.conditions) &&
@@ -86,7 +84,9 @@ export const createAgency = ({
       "Action was not persisted",
     );
     if (!sameActionRequest(persisted, action))
-      throw new Error("Idempotency key was already used for another action");
+      throw new AgencyRefusedError(
+        "Idempotency key was already used for another action",
+      );
     if (persisted.createdAt !== action.createdAt) {
       return { action: persisted, decision: await decide(persisted) };
     }
@@ -110,10 +110,10 @@ export const createAgency = ({
   }) => {
     const action = required(await store.getAction(actionId), "Unknown action");
     if ((await store.getRejection(actionId)) !== undefined)
-      throw new Error("Action has already been decided");
+      throw new AgencyRefusedError("Action has already been decided");
     const approvedAt = now();
     if (approvedUntil <= approvedAt)
-      throw new Error("Approval must expire in the future");
+      throw new AgencyRefusedError("Approval must expire in the future");
     const approval: ActionApproval = {
       actionId,
       approvalId: `apr_${crypto.randomUUID()}`,
@@ -128,7 +128,7 @@ export const createAgency = ({
       const existing = await store.getApproval(actionId);
       if (existing !== undefined && sameApproval(existing, approval))
         return existing;
-      throw new Error("Action has already been decided");
+      throw new AgencyRefusedError("Action has already been decided");
     }
     await emit?.({ actionId, approval, type: "action.approved" });
 
@@ -147,7 +147,8 @@ export const createAgency = ({
     state?: unknown;
   }) => {
     const action = required(await store.getAction(actionId), "Unknown action");
-    if (reason.trim() === "") throw new Error("Rejection reason is required");
+    if (reason.trim() === "")
+      throw new AgencyRefusedError("Rejection reason is required");
     const rejection: ActionRejection = {
       actionId,
       bindingDigest: await actionBinding(action),
@@ -158,7 +159,7 @@ export const createAgency = ({
       state,
     };
     if (!(await store.saveRejection(rejection)))
-      throw new Error("Action has already been decided");
+      throw new AgencyRefusedError("Action has already been decided");
     await emit?.({ actionId, rejection, type: "action.rejected" });
 
     return rejection;
@@ -169,26 +170,30 @@ export const createAgency = ({
     const rejection = await store.getRejection(actionId);
     if (rejection !== undefined) {
       if (rejection.bindingDigest !== (await actionBinding(action)))
-        throw new Error("Rejection is not bound to the current action");
-      throw new Error(`Action rejected: ${rejection.reason}`);
+        throw new AgencyRefusedError(
+          "Rejection is not bound to the current action",
+        );
+      throw new AgencyRefusedError(`Action rejected: ${rejection.reason}`);
     }
     await control?.assertActive(action.actor.agentId);
     const delegation = await delegations?.assertAllows(action);
     const approval = await store.getApproval(actionId);
     const currentTime = now();
     if (action.expiresAt !== undefined && action.expiresAt <= currentTime) {
-      throw new Error("Action request has expired");
+      throw new AgencyRefusedError("Action request has expired");
     }
     if (approval !== undefined) {
       if (approval.approvedUntil <= currentTime)
-        throw new Error("Approval has expired");
+        throw new AgencyRefusedError("Approval has expired");
       if (approval.bindingDigest !== (await actionBinding(action))) {
-        throw new Error("Approval is not bound to the current action");
+        throw new AgencyRefusedError(
+          "Approval is not bound to the current action",
+        );
       }
     }
     const decision = await decide(action, approval);
     if (decision.kind !== "allow")
-      throw new Error(`Action denied: ${decision.reason}`);
+      throw new AgencyRefusedError(`Action denied: ${decision.reason}`);
     const issuedAt = now();
     const lease: ExecutionLease = {
       actionId,
@@ -233,12 +238,14 @@ export const createAgency = ({
     await delegations?.assertAllows(action);
     const startedAt = now();
     if (lease.expiresAt <= startedAt)
-      throw new Error("Execution lease has expired");
+      throw new AgencyRefusedError("Execution lease has expired");
     if (lease.bindingDigest !== (await actionBinding(action))) {
-      throw new Error("Execution lease is not bound to the current action");
+      throw new AgencyRefusedError(
+        "Execution lease is not bound to the current action",
+      );
     }
     if (!(await store.consumeLease(leaseId, startedAt))) {
-      throw new Error("Execution lease has already been consumed");
+      throw new AgencyRefusedError("Execution lease has already been consumed");
     }
     let result: Result;
     let receipt: ActionReceipt;
