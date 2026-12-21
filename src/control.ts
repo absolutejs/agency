@@ -1,3 +1,4 @@
+import { AgencyRefusedError } from "./errors";
 export type AgentControlItem = {
   expiresAt?: number;
   id: string;
@@ -54,7 +55,7 @@ export const createAgentControlPlane = ({
   const assertActive = async (agentId: string) => {
     const killSwitch = await status(agentId);
     if (killSwitch !== undefined)
-      throw new Error(`Agent is disabled: ${killSwitch.reason}`);
+      throw new AgencyRefusedError(`Agent is disabled: ${killSwitch.reason}`);
   };
 
   const inventory = async (agentId: string) => {

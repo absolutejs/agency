@@ -1,5 +1,6 @@
 export { actionBinding, canonicalJson, digest } from "./canonical";
 export { createAgency, type Agency } from "./engine";
+export { AgencyRefusedError } from "./errors";
 export { createMemoryAgencyStore, type MemoryAgencyStore } from "./memory";
 export {
   createAgentDelegationAuthority,

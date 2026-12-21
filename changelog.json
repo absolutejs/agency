@@ -5,6 +5,20 @@
 		{
 			"changes": [
 				{
+					"detail": "Every rule Agency enforces now throws `AgencyRefusedError` (an `Error` subclass with `code: \"agency-refused\"`) instead of a plain `Error`: a disabled agent, an action outside its delegation, a decided, denied, rejected or expired action, an expired, unbound or used lease, an unknown action, a reused idempotency key, an invalid delegation and a handoff that doesn't verify. Messages are unchanged. Callers and health checks can now tell Agency refusing from Agency failing (a store or AuthZEN error, which stay as they were). An action's own error still passes through `execute` unchanged.",
+					"kind": "added",
+					"summary": "AgencyRefusedError tells refusals apart from failures",
+					"symbols": [
+						"AgencyRefusedError"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.8.1"
+		},
+		{
+			"changes": [
+				{
 					"kind": "breaking",
 					"migration": {
 						"instruction": "Upgrade drizzle-orm (and drizzle-kit) to 1.0.0-rc.6 alongside this release.",
