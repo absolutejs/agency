@@ -1,3 +1,4 @@
+import { createPostgresAgencyStore } from "./postgres";
 import { AgencyRefusedError } from "./errors";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
@@ -130,6 +131,13 @@ export const agencyDrizzleSchema = (namespace = "agency") => {
   );
 
   return {
+    journal: schema.table("action_journal", {
+      action_id: text().primaryKey(),
+      tenant_id: text().notNull(),
+      actor_id: text().notNull(),
+      revision: bigint({ mode: "number" }).notNull(),
+      data: portableJsonb().notNull(),
+    }),
     actions,
     approvals,
     delegations,
@@ -145,217 +153,25 @@ export const createDrizzleAgencyStore = <DB extends AnyPgDatabase>(
   db: DB,
   options: { namespace?: string } = {},
 ): AgencyStore => {
-  const { actions, approvals, leases, receipts, rejections } =
-    agencyDrizzleSchema(options.namespace);
-  const actorFor = async (actionId: string) => {
-    const [row] = await db
-      .select({ actorId: actions.actor_id })
-      .from(actions)
-      .where(eq(actions.action_id, actionId))
-      .limit(1);
-    if (!row) throw new AgencyRefusedError("Unknown action");
-    return row.actorId;
-  };
-
-  return {
-    consumeLease: (leaseId, consumedAt) =>
-      db.transaction(async (transaction) => {
-        const [row] = await transaction
-          .select({ data: leases.data })
-          .from(leases)
-          .where(and(eq(leases.lease_id, leaseId), isNull(leases.consumed_at)))
-          .for("update")
-          .limit(1);
-        if (!row) return false;
-        const updated = await transaction
-          .update(leases)
-          .set({
-            consumed_at: consumedAt,
-            data: encodedJsonb({ ...row.data, consumedAt }),
-          })
-          .where(and(eq(leases.lease_id, leaseId), isNull(leases.consumed_at)))
-          .returning({ id: leases.lease_id });
-        return updated.length === 1;
-      }),
-    getAction: async (id) =>
-      (
-        await db
-          .select({ data: actions.data })
-          .from(actions)
-          .where(eq(actions.action_id, id))
-          .limit(1)
-      )[0]?.data,
-    getApproval: async (id) =>
-      (
-        await db
-          .select({ data: approvals.data })
-          .from(approvals)
-          .where(eq(approvals.action_id, id))
-          .limit(1)
-      )[0]?.data,
-    getLease: async (id) =>
-      (
-        await db
-          .select({ data: leases.data })
-          .from(leases)
-          .where(eq(leases.lease_id, id))
-          .limit(1)
-      )[0]?.data,
-    getRejection: async (id) =>
-      (
-        await db
-          .select({ data: rejections.data })
-          .from(rejections)
-          .where(eq(rejections.action_id, id))
-          .limit(1)
-      )[0]?.data,
-    listActions: async (actorId) =>
-      (
-        await db
-          .select({ data: actions.data })
-          .from(actions)
-          .where(actorId ? eq(actions.actor_id, actorId) : undefined)
-          .orderBy(desc(actions.created_at))
-      ).map(({ data }) => data),
-    listApprovals: async (actorId) =>
-      (
-        await db
-          .select({ data: approvals.data })
-          .from(approvals)
-          .where(actorId ? eq(approvals.actor_id, actorId) : undefined)
-          .orderBy(desc(approvals.approved_at))
-      ).map(({ data }) => data),
-    listLeases: async (actorId) =>
-      (
-        await db
-          .select({ data: leases.data })
-          .from(leases)
-          .where(actorId ? eq(leases.actor_id, actorId) : undefined)
-          .orderBy(desc(leases.issued_at))
-      ).map(({ data }) => data),
-    listReceipts: async (actorId) =>
-      (
-        await db
-          .select({ data: receipts.data })
-          .from(receipts)
-          .where(actorId ? eq(receipts.actor_id, actorId) : undefined)
-          .orderBy(desc(receipts.completed_at))
-      ).map(({ data }) => data),
-    listRejections: async (actorId) =>
-      (
-        await db
-          .select({ data: rejections.data })
-          .from(rejections)
-          .where(actorId ? eq(rejections.actor_id, actorId) : undefined)
-          .orderBy(desc(rejections.rejected_at))
-      ).map(({ data }) => data),
-    saveAction: async (action) => {
-      await db
-        .insert(actions)
-        .values({
-          action_id: action.actionId,
-          actor_id: action.actor.agentId,
-          created_at: action.createdAt,
-          data: encodedJsonb(action),
-        })
-        .onConflictDoNothing();
+  return createPostgresAgencyStore({
+    namespace: options.namespace,
+    client: {
+      async query<Row>(query: string, params: readonly unknown[] = []) {
+        const stmt = sql.empty();
+        for (const part of query.split(/(\$\d+)/))
+          stmt.append(
+            /^\$\d+$/.test(part)
+              ? sql`${params[Number(part.slice(1)) - 1]}`
+              : sql.raw(part),
+          );
+        const result = (await db.execute(stmt)) as unknown as
+          Row[] | { rows: Row[] };
+        const rows = Array.isArray(result) ? result : result.rows;
+        return { rows, rowCount: rows.length };
+      },
     },
-    saveApproval: (approval) =>
-      db.transaction(async (transaction) => {
-        const [action] = await transaction
-          .select({ actorId: actions.actor_id })
-          .from(actions)
-          .where(eq(actions.action_id, approval.actionId))
-          .for("update")
-          .limit(1);
-        if (!action) throw new AgencyRefusedError("Unknown action");
-        const [existingApproval] = await transaction
-          .select({ id: approvals.action_id })
-          .from(approvals)
-          .where(eq(approvals.action_id, approval.actionId))
-          .limit(1);
-        const [existingRejection] = await transaction
-          .select({ id: rejections.action_id })
-          .from(rejections)
-          .where(eq(rejections.action_id, approval.actionId))
-          .limit(1);
-        if (existingApproval || existingRejection) return false;
-
-        const inserted = await transaction
-          .insert(approvals)
-          .values({
-            action_id: approval.actionId,
-            actor_id: action.actorId,
-            approved_at: approval.approvedAt,
-            data: encodedJsonb(approval),
-          })
-          .onConflictDoNothing()
-          .returning({ id: approvals.action_id });
-
-        return inserted.length === 1;
-      }),
-    saveLease: async (lease) => {
-      await db
-        .insert(leases)
-        .values({
-          action_id: lease.actionId,
-          actor_id: await actorFor(lease.actionId),
-          consumed_at: lease.consumedAt ?? null,
-          data: encodedJsonb(lease),
-          issued_at: lease.issuedAt,
-          lease_id: lease.leaseId,
-        })
-        .onConflictDoNothing();
-    },
-    saveReceipt: async (receipt) => {
-      await db
-        .insert(receipts)
-        .values({
-          action_id: receipt.actionId,
-          actor_id: await actorFor(receipt.actionId),
-          completed_at: receipt.completedAt,
-          data: encodedJsonb(receipt),
-          receipt_id: receipt.receiptId,
-        })
-        .onConflictDoNothing();
-    },
-    saveRejection: (rejection) =>
-      db.transaction(async (transaction) => {
-        const [action] = await transaction
-          .select({ actorId: actions.actor_id })
-          .from(actions)
-          .where(eq(actions.action_id, rejection.actionId))
-          .for("update")
-          .limit(1);
-        if (!action) throw new AgencyRefusedError("Unknown action");
-        const [existingApproval] = await transaction
-          .select({ id: approvals.action_id })
-          .from(approvals)
-          .where(eq(approvals.action_id, rejection.actionId))
-          .limit(1);
-        const [existingRejection] = await transaction
-          .select({ id: rejections.action_id })
-          .from(rejections)
-          .where(eq(rejections.action_id, rejection.actionId))
-          .limit(1);
-        if (existingApproval || existingRejection) return false;
-
-        const inserted = await transaction
-          .insert(rejections)
-          .values({
-            action_id: rejection.actionId,
-            actor_id: action.actorId,
-            data: encodedJsonb(rejection),
-            rejected_at: rejection.rejectedAt,
-          })
-          .onConflictDoNothing()
-          .returning({ id: rejections.action_id });
-
-        return inserted.length === 1;
-      }),
-  };
+  });
 };
-
 export const createDrizzleAgentControlStore = <DB extends AnyPgDatabase>(
   db: DB,
   options: { namespace?: string } = {},

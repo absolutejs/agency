@@ -8,6 +8,7 @@ import { agencyDrizzleSchema } from "../src";
 const schema = agencyDrizzleSchema("agent_state");
 const tables: Record<keyof typeof schema, PgTable> = {
   actions: schema.actions,
+  journal: schema.journal,
   approvals: schema.approvals,
   delegations: schema.delegations,
   handoffNonces: schema.handoffNonces,
@@ -21,7 +22,7 @@ describe("agencyDrizzleSchema", () => {
   test("exports PgTable values for the installed drizzle-orm", () => {
     expect(
       Object.values(tables).map((table) => getTableConfig(table).schema),
-    ).toEqual(Array(8).fill("agent_state"));
+    ).toEqual(Array(9).fill("agent_state"));
     expect(getTableConfig(tables.handoffNonces).name).toBe("handoff_nonces");
   });
 });

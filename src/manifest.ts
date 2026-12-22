@@ -64,7 +64,7 @@ export const manifest = defineManifest<AgencyOptions, Agency>()({
     {
       id: "default",
       server: {
-        code: "const agency = createAgency({ defaultLeaseTtlMs: ${settings.defaultLeaseTtlMs} ?? 60000, policy, store: createMemoryAgencyStore() });",
+        code: "const agency = createAgency({ tenantId, authorize, policyRevision, results, defaultLeaseTtlMs: ${settings.defaultLeaseTtlMs} ?? 60000, policy, store: createMemoryAgencyStore() });",
         imports: [
           {
             from: "@absolutejs/agency",

@@ -1,3 +1,4 @@
+import { createMemoryAgencyResults } from "../src";
 import { describe, expect, test } from "bun:test";
 import {
   agencyEventToTelemetry,
@@ -58,11 +59,17 @@ describe("agent control plane", () => {
     expect(result.results[1]?.status).toBe("rejected");
     await expect(control.assertActive("agent-1")).rejects.toThrow("incident");
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       control,
       policy: allowAllPolicy(),
       store: createMemoryAgencyStore(),
     });
-    await expect(agency.request(actionInput)).rejects.toThrow("incident");
+    await expect(
+      agency.request({ ...actionInput, idempotencyKey: "fixture" }),
+    ).rejects.toThrow("incident");
     await control.restore("agent-1");
     await control.assertActive("agent-1");
   });

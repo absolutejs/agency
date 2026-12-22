@@ -1,3 +1,4 @@
+import { createMemoryAgencyResults } from "../src";
 import { describe, expect, test } from "bun:test";
 import {
   allowAllPolicy,
@@ -63,12 +64,17 @@ describe("durable agent delegation", () => {
     ).rejects.toThrow("escalates");
 
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       delegations,
       now: () => current,
       policy: allowAllPolicy(),
       store: createMemoryAgencyStore(),
     });
     const requested = await agency.request({
+      idempotencyKey: "fixture",
       action: "calendar.create",
       actor: {
         agentId: "calendar-agent",
@@ -86,6 +92,7 @@ describe("durable agent delegation", () => {
     await expect(
       agency.execute({
         executor: "test",
+        actionId: lease.actionId,
         leaseId: lease.leaseId,
         run: () => true,
       }),

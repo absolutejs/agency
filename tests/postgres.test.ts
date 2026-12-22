@@ -23,65 +23,12 @@ describe("Agency PostgreSQL adapters", () => {
     expect(migrations.map(({ id }) => id)).toEqual([
       "agency@0.5.0",
       "agency-rejections@0.7.0",
+      "agency-journal@0.9.0",
     ]);
     expect(migrations[0]?.sql).not.toContain("agent_state.rejections");
     expect(migrations[1]?.sql).toContain("agent_state.rejections");
     expect(migrations.map(({ sql }) => sql).join("\n")).toBe(
       agencyPostgresSchemaSql("agent_state"),
-    );
-  });
-
-  test("consumes execution leases with one conditional UPDATE", async () => {
-    const calls: Array<{ parameters?: ReadonlyArray<unknown>; sql: string }> =
-      [];
-    const client: AgencySqlClient = {
-      query: async (sql, parameters) => {
-        calls.push({ parameters, sql });
-        return { rowCount: 1, rows: [] };
-      },
-    };
-    const store = createPostgresAgencyStore({ client });
-    expect(await store.consumeLease("lease-1", 100)).toBe(true);
-    expect(calls[0]?.sql).toContain("consumed_at IS NULL");
-    expect(calls[0]?.parameters).toEqual(["lease-1", 100]);
-  });
-
-  test("stores approval and rejection through one terminal decision lock", async () => {
-    const calls: string[] = [];
-    const client: AgencySqlClient = {
-      query: async <Row>(sql: string) => {
-        calls.push(sql);
-        return { rowCount: 1, rows: [] as Row[] };
-      },
-    };
-    const store = createPostgresAgencyStore({ client });
-    expect(
-      await store.saveApproval({
-        actionId: "action-1",
-        approvalId: "approval-1",
-        approvedAt: 100,
-        approvedBy: "operator-1",
-        approvedUntil: 200,
-        bindingDigest: "digest",
-      }),
-    ).toBe(true);
-    expect(calls[0]).toContain(
-      "SELECT actor_id FROM agency.actions WHERE action_id = $1 FOR UPDATE",
-    );
-    expect(calls[0]).toContain("NOT EXISTS");
-
-    expect(
-      await store.saveRejection({
-        actionId: "action-2",
-        bindingDigest: "digest",
-        reason: "Unsafe target",
-        rejectedAt: 101,
-        rejectedBy: "operator-2",
-        rejectionId: "rejection-1",
-      }),
-    ).toBe(true);
-    expect(calls[1]).toContain(
-      "INSERT INTO agency.rejections (action_id, actor_id, rejected_at, data)",
     );
   });
 

@@ -1,3 +1,4 @@
+import { createMemoryAgencyResults } from "../src";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   allowAllPolicy,
@@ -21,6 +22,7 @@ beforeEach(() => clearAgencyHealthLog());
 afterEach(() => clearAgencyHealthLog());
 
 const input = {
+  idempotencyKey: "fixture",
   action: "send_message",
   actor: {
     agentId: "agent-1",
@@ -60,6 +62,10 @@ describe("agency health", () => {
 
   test("a request records the store, policy and event sink", async () => {
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       emit: () => {},
       policy: allowAllPolicy(),
       store: Object.freeze(createMemoryAgencyStore()),
@@ -85,6 +91,10 @@ describe("agency health", () => {
       reason: "x",
     });
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       control,
       policy: allowAllPolicy(),
       store: createMemoryAgencyStore(),
@@ -96,20 +106,31 @@ describe("agency health", () => {
     const memory = createMemoryAgencyStore();
     const broken: AgencyStore = {
       ...memory,
-      saveAction: async () => {
+      commit: async () => {
         throw Object.assign(new Error('relation "actions" does not exist'), {
           code: "42P01",
         });
       },
     };
     await expect(
-      createAgency({ policy: allowAllPolicy(), store: broken }).request(input),
+      createAgency({
+        tenantId: "tenant",
+        policyRevision: () => "v1",
+        authorize: () => true,
+        results: createMemoryAgencyResults(),
+        policy: allowAllPolicy(),
+        store: broken,
+      }).request(input),
     ).rejects.toThrow();
     expect((await run("agency_store")).status).toBe("fail");
   });
 
   test("an AuthZEN endpoint that refuses the key fails at once", async () => {
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       policy: createAuthzenPolicyDecisionPoint({
         evaluationEndpoint: "https://pdp.example/access/v1/evaluation",
         fetch: async () => new Response(null, { status: 401 }),
@@ -134,7 +155,14 @@ describe("agency health", () => {
         ),
       timeoutMs: 20,
     });
-    const agency = createAgency({ policy, store: createMemoryAgencyStore() });
+    const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
+      policy,
+      store: createMemoryAgencyStore(),
+    });
     await expect(agency.request(input)).rejects.toThrow();
     expect(await run("agency_policy")).toMatchObject({
       message: expect.stringContaining("it doesn't answer in time"),

@@ -1,3 +1,4 @@
+import { createMemoryAgencyResults } from "../src";
 import { describe, expect, test } from "bun:test";
 import {
   AgencyRefusedError,
@@ -8,6 +9,7 @@ import {
 } from "../src";
 
 const input = {
+  idempotencyKey: "fixture",
   action: "send_message",
   actor: {
     agentId: "agent-1",
@@ -23,6 +25,10 @@ const input = {
 describe("agency enforcement", () => {
   test("reuses an idempotent request and identical approval", async () => {
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       policy: allowAllPolicy(),
       store: createMemoryAgencyStore(),
     });
@@ -40,7 +46,7 @@ describe("agency enforcement", () => {
     const retried = await agency.approve({
       actionId: first.action.actionId,
       approvedBy: "user-1",
-      approvedUntil: Date.now() + 120_000,
+      approvedUntil: approved.approvedUntil,
       conditions: { source: "member" },
     });
     expect(retried).toEqual(approved);
@@ -48,6 +54,10 @@ describe("agency enforcement", () => {
 
   test("rejects reuse of an idempotency key for a different action", async () => {
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       policy: allowAllPolicy(),
       store: createMemoryAgencyStore(),
     });
@@ -63,12 +73,20 @@ describe("agency enforcement", () => {
 
   test("issues a single-use lease and records a receipt", async () => {
     const store = createMemoryAgencyStore();
-    const agency = createAgency({ policy: allowAllPolicy(), store });
+    const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
+      policy: allowAllPolicy(),
+      store,
+    });
     const { action, decision } = await agency.request(input);
     expect(decision.kind).toBe("allow");
     const lease = await agency.issueLease(action.actionId);
     const executed = await agency.execute({
       executor: "mcp:messages/send",
+      actionId: lease.actionId,
       leaseId: lease.leaseId,
       run: () => ({ messageId: "message-1" }),
     });
@@ -76,6 +94,7 @@ describe("agency enforcement", () => {
     await expect(
       agency.execute({
         executor: "again",
+        actionId: lease.actionId,
         leaseId: lease.leaseId,
         run: () => true,
       }),
@@ -84,13 +103,21 @@ describe("agency enforcement", () => {
 
   test("refusals are AgencyRefusedError; the action's own error passes through", async () => {
     const store = createMemoryAgencyStore();
-    const agency = createAgency({ policy: allowAllPolicy(), store });
+    const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
+      policy: allowAllPolicy(),
+      store,
+    });
     const { action } = await agency.request(input);
     const lease = await agency.issueLease(action.actionId);
     const own = new Error("mail server down");
     const thrown = await agency
       .execute({
         executor: "mcp:messages/send",
+        actionId: lease.actionId,
         leaseId: lease.leaseId,
         run: () => {
           throw own;
@@ -99,7 +126,12 @@ describe("agency enforcement", () => {
       .catch((error: unknown) => error);
     expect(thrown).toBe(own);
     const refused = await agency
-      .execute({ executor: "again", leaseId: lease.leaseId, run: () => true })
+      .execute({
+        executor: "again",
+        actionId: lease.actionId,
+        leaseId: lease.leaseId,
+        run: () => true,
+      })
       .catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(AgencyRefusedError);
     expect(refused).toMatchObject({
@@ -136,7 +168,14 @@ describe("agency enforcement", () => {
               kind: "allow",
             },
     };
-    const agency = createAgency({ policy, store: createMemoryAgencyStore() });
+    const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
+      policy,
+      store: createMemoryAgencyStore(),
+    });
     const { action, decision } = await agency.request(input);
     expect(decision.kind).toBe("deny");
     await agency.approve({
@@ -149,6 +188,10 @@ describe("agency enforcement", () => {
 
   test("allows only one concurrent approval decision", async () => {
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       policy: allowAllPolicy(),
       store: createMemoryAgencyStore(),
     });
@@ -176,6 +219,10 @@ describe("agency enforcement", () => {
 
   test("makes approval versus rejection terminal and first-writer-wins", async () => {
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       policy: allowAllPolicy(),
       store: createMemoryAgencyStore(),
     });
@@ -205,6 +252,10 @@ describe("agency enforcement", () => {
 
   test("binds a terminal rejection and never issues an execution lease", async () => {
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       policy: allowAllPolicy(),
       store: createMemoryAgencyStore(),
     });
@@ -229,8 +280,12 @@ describe("agency enforcement", () => {
     expect((await agency.inspect("agent-1")).rejections).toEqual([rejection]);
   });
 
-  test("records failed executions while consuming the lease", async () => {
+  test("holds unconfirmed executions without a terminal receipt", async () => {
     const agency = createAgency({
+      tenantId: "tenant",
+      policyRevision: () => "v1",
+      authorize: () => true,
+      results: createMemoryAgencyResults(),
       policy: allowAllPolicy(),
       store: createMemoryAgencyStore(),
     });
@@ -239,6 +294,7 @@ describe("agency enforcement", () => {
     await expect(
       agency.execute({
         executor: "test",
+        actionId: lease.actionId,
         leaseId: lease.leaseId,
         run: () => {
           throw new Error("provider failed");
@@ -246,6 +302,7 @@ describe("agency enforcement", () => {
       }),
     ).rejects.toThrow("provider failed");
     const ledger = await agency.inspect("agent-1");
-    expect(ledger.receipts[0]?.status).toBe("failed");
+    expect(ledger.receipts).toHaveLength(0);
+    expect(ledger.pending).toHaveLength(1);
   });
 });

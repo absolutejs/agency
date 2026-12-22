@@ -96,6 +96,11 @@ CREATE INDEX IF NOT EXISTS delegations_parent_idx ON ${ns}.delegations (parent_d
   data jsonb NOT NULL
 );`,
     },
+    {
+      id: "agency-journal@0.9.0",
+      sql: `CREATE TABLE IF NOT EXISTS ${ns}.action_journal (action_id text PRIMARY KEY, tenant_id text NOT NULL, actor_id text NOT NULL,revision bigint NOT NULL,data jsonb NOT NULL);
+CREATE INDEX IF NOT EXISTS journal_tenant_agent_idx ON ${ns}.action_journal(tenant_id,actor_id);`,
+    },
   ];
 };
 
@@ -114,136 +119,56 @@ export const createPostgresAgencyStore = ({
   namespace?: string;
 }): AgencyStore => {
   const ns = namespaceOf(namespace);
-  const one = async <Value>(sql: string, parameters: ReadonlyArray<unknown>) =>
-    (await client.query<DataRow<Value>>(sql, parameters)).rows[0]?.data;
-  const many = async <Value>(sql: string, parameters: ReadonlyArray<unknown>) =>
-    (await client.query<DataRow<Value>>(sql, parameters)).rows.map(
-      ({ data }) => data,
+  const t = ns + ".action_journal";
+  const rows = async (where: string, args: unknown[]) => {
+    const result = await client.query<{
+      data: import("./types").AgencyJournal | string;
+    }>("SELECT data FROM " + t + " WHERE tenant_id=$1 " + where, args);
+    return result.rows.map((r) =>
+      typeof r.data === "string" ? JSON.parse(r.data) : r.data,
     );
-  const actorFor = async (actionId: string) => {
-    const row = await client.query<{ actor_id: string }>(
-      `SELECT actor_id FROM ${ns}.actions WHERE action_id = $1`,
-      [actionId],
-    );
-    if (row.rows[0] === undefined)
-      throw new AgencyRefusedError("Unknown action");
-    return row.rows[0].actor_id;
   };
-
   return {
-    consumeLease: async (leaseId, consumedAt) =>
-      (
-        await client.query(
-          `UPDATE ${ns}.leases SET consumed_at = $2, data = jsonb_set(data, '{consumedAt}', to_jsonb($2::bigint), true) WHERE lease_id = $1 AND consumed_at IS NULL`,
-          [leaseId, consumedAt],
-        )
-      ).rowCount === 1,
-    getAction: (id) =>
-      one(`SELECT data FROM ${ns}.actions WHERE action_id = $1`, [id]),
-    getApproval: (id) =>
-      one(`SELECT data FROM ${ns}.approvals WHERE action_id = $1`, [id]),
-    getLease: (id) =>
-      one(`SELECT data FROM ${ns}.leases WHERE lease_id = $1`, [id]),
-    getRejection: (id) =>
-      one(`SELECT data FROM ${ns}.rejections WHERE action_id = $1`, [id]),
-    listActions: (actorId) =>
-      many(
-        `SELECT data FROM ${ns}.actions WHERE ($1::text IS NULL OR actor_id = $1) ORDER BY created_at DESC`,
-        [actorId ?? null],
-      ),
-    listApprovals: (actorId) =>
-      many(
-        `SELECT data FROM ${ns}.approvals WHERE ($1::text IS NULL OR actor_id = $1) ORDER BY approved_at DESC`,
-        [actorId ?? null],
-      ),
-    listLeases: (actorId) =>
-      many(
-        `SELECT data FROM ${ns}.leases WHERE ($1::text IS NULL OR actor_id = $1) ORDER BY issued_at DESC`,
-        [actorId ?? null],
-      ),
-    listReceipts: (actorId) =>
-      many(
-        `SELECT data FROM ${ns}.receipts WHERE ($1::text IS NULL OR actor_id = $1) ORDER BY completed_at DESC`,
-        [actorId ?? null],
-      ),
-    listRejections: (actorId) =>
-      many(
-        `SELECT data FROM ${ns}.rejections WHERE ($1::text IS NULL OR actor_id = $1) ORDER BY rejected_at DESC`,
-        [actorId ?? null],
-      ),
-    saveAction: async (action) => {
-      await client.query(
-        `INSERT INTO ${ns}.actions (action_id, actor_id, created_at, data) VALUES ($1, $2, $3, $4::jsonb) ON CONFLICT (action_id) DO NOTHING`,
-        [
-          action.actionId,
-          action.actor.agentId,
-          action.createdAt,
-          JSON.stringify(action),
-        ],
-      );
+    async read(tenant, id) {
+      return (await rows("AND action_id=$2", [tenant, id]))[0];
     },
-    saveApproval: async (approval) => {
-      const result = await client.query(
-        `WITH locked AS (
-          SELECT actor_id FROM ${ns}.actions WHERE action_id = $1 FOR UPDATE
-        ), available AS (
-          SELECT actor_id FROM locked
-          WHERE NOT EXISTS (SELECT 1 FROM ${ns}.approvals WHERE action_id = $1)
-            AND NOT EXISTS (SELECT 1 FROM ${ns}.rejections WHERE action_id = $1)
-        )
-        INSERT INTO ${ns}.approvals (action_id, actor_id, approved_at, data)
-        SELECT $1, actor_id, $2, $3::jsonb FROM available
-        ON CONFLICT (action_id) DO NOTHING`,
-        [approval.actionId, approval.approvedAt, JSON.stringify(approval)],
-      );
-
-      return result.rowCount === 1;
+    list(tenant, agent) {
+      return agent === undefined
+        ? rows("", [tenant])
+        : rows("AND actor_id=$2", [tenant, agent]);
     },
-    saveLease: async (lease) => {
-      await client.query(
-        `INSERT INTO ${ns}.leases (lease_id, action_id, actor_id, issued_at, consumed_at, data) VALUES ($1, $2, $3, $4, $5, $6::jsonb) ON CONFLICT (lease_id) DO NOTHING`,
-        [
-          lease.leaseId,
-          lease.actionId,
-          await actorFor(lease.actionId),
-          lease.issuedAt,
-          lease.consumedAt ?? null,
-          JSON.stringify(lease),
-        ],
-      );
-    },
-    saveReceipt: async (receipt) => {
-      await client.query(
-        `INSERT INTO ${ns}.receipts (receipt_id, action_id, actor_id, completed_at, data) VALUES ($1, $2, $3, $4, $5::jsonb) ON CONFLICT (receipt_id) DO NOTHING`,
-        [
-          receipt.receiptId,
-          receipt.actionId,
-          await actorFor(receipt.actionId),
-          receipt.completedAt,
-          JSON.stringify(receipt),
-        ],
-      );
-    },
-    saveRejection: async (rejection) => {
-      const result = await client.query(
-        `WITH locked AS (
-          SELECT actor_id FROM ${ns}.actions WHERE action_id = $1 FOR UPDATE
-        ), available AS (
-          SELECT actor_id FROM locked
-          WHERE NOT EXISTS (SELECT 1 FROM ${ns}.approvals WHERE action_id = $1)
-            AND NOT EXISTS (SELECT 1 FROM ${ns}.rejections WHERE action_id = $1)
-        )
-        INSERT INTO ${ns}.rejections (action_id, actor_id, rejected_at, data)
-        SELECT $1, actor_id, $2, $3::jsonb FROM available
-        ON CONFLICT (action_id) DO NOTHING`,
-        [rejection.actionId, rejection.rejectedAt, JSON.stringify(rejection)],
-      );
-
-      return result.rowCount === 1;
+    async commit(row, previous) {
+      if (
+        !Number.isSafeInteger(previous) ||
+        previous < 0 ||
+        row.revision !== previous + 1
+      )
+        throw Error("Invalid action revision");
+      const params = [
+        row.action.actionId,
+        row.tenantId,
+        row.action.actor.agentId,
+        row.revision,
+        JSON.stringify(row),
+      ];
+      const result =
+        previous === 0
+          ? await client.query(
+              "INSERT INTO " +
+                t +
+                "(action_id,tenant_id,actor_id,revision,data) VALUES ($1,$2,$3,$4,$5::text::jsonb) ON CONFLICT DO NOTHING RETURNING revision",
+              params,
+            )
+          : await client.query(
+              "UPDATE " +
+                t +
+                " SET revision=$4,data=$5::text::jsonb WHERE action_id=$1 AND tenant_id=$2 AND actor_id=$3 AND revision=$6 RETURNING revision",
+              [...params, previous],
+            );
+      return result.rows.length === 1;
     },
   };
 };
-
 export const createPostgresAgentControlStore = ({
   client,
   namespace = "agency",

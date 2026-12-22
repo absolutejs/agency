@@ -11,12 +11,17 @@ execution lease, and records a receipt after execution.
 import { createAgency, createMemoryAgencyStore } from "@absolutejs/agency";
 
 const agency = createAgency({
+  tenantId: verifiedTenantId,
+  authorize: authorizeOperation,
+  policyRevision: currentPolicyDigest,
+  results: protectedResults,
   policy: yourPolicyDecisionPoint,
   store: createMemoryAgencyStore(),
 });
 
 const { action, decision } = await agency.request({
   action: "send_email",
+  idempotencyKey: verifiedMessageId,
   actor: {
     agentId: "sales-agent",
     delegationId: "delegation-123",
@@ -32,6 +37,7 @@ if (decision.kind === "allow") {
   const lease = await agency.issueLease(action.actionId);
   const { receipt } = await agency.execute({
     executor: "email-provider",
+    actionId: action.actionId,
     leaseId: lease.leaseId,
     run: () => email.send(action.input),
   });
@@ -175,3 +181,15 @@ control-source names only, never an action, agent, user or reason. Options:
 ## License
 
 Business Source License 1.1. Production use is free except offering it as a competing hosted AI agent authorization, tool-permission or human-approval service; see the Additional Use Grant in [LICENSE](./LICENSE). Converts to Apache 2.0 on December 9, 2030.
+
+## 0.9 migration and recovery
+
+Stop old workers, preserve legacy records read-only and apply the appended agency-journal@0.9.0 migration. Custom stores implement tenant-scoped read and list plus atomic commit(row, previousRevision), inserting only for zero. Reconcile old business keys offline before accepting traffic. Quarantine existing or uncertain effects in the host authorization callback. Never blindly resubmit old work. Request and approve eligible pending work afresh. Existing action IDs, approvals and leases are incompatible.
+
+Bind each instance to a verified tenant. Check authorize against the current principal, full action, executor and supplied details on every operation. Restrict both list and item inspection. Verify reviews against independent evidence, the exact pending lease and result digest. Scope control and delegation stores to the same tenant. Return a trusted, immutable policyRevision covering every policy input that changes authority. For a local Policy engine use its revision method. Include remote policy revisions for external decision services. Reject unavailable revisions. Require fresh independent approval evidence after a policy change or no-effect review. Bind it to the new revision and priorReview when present.
+
+Use one host business key across retries. Agency scopes it by tenant, user and agent. Keep request fields including absolute expiry stable. Execute with the approved actionId, a fresh single-use lease, and an executor bound by host policy to that exact operation. Multiple leases share one dispatch claim. A new lease after completion only retrieves the protected result for the original executor and costs. An expired or rejected action cannot replay.
+
+Supply durable confidential results.save and results.load with immutable keys. Store the exact supplied envelope and verify access outside the model. Use JSON-safe values up to 8 MiB or a protected reference. Use createMemoryAgencyResults only with synthetic data. An unavailable or altered result fails closed. Retain referenced outputs and clean orphan writes only after reconciliation.
+
+After a handler failure or an interrupted completion, inspect pending claims. Never retry automatically. Quiesce the original worker and verify the provider outcome before calling review(actionId, {leaseId, operator, reason, evidence, decision: "confirm", result}). For verified no effect use decision "no-effect" without result, then provide a fresh approval. The journal records review evidence and receipts separately from protected outputs.

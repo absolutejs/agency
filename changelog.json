@@ -5,6 +5,31 @@
 		{
 			"changes": [
 				{
+					"kind": "breaking",
+					"migration": {
+						"instruction": "Migrate to the scoped journal, reissue pending work after review, bind policy revisions and supply protected output storage.",
+						"manual": true
+					},
+					"summary": "Fence dispatch across leases, require live authorization and recover verified results.",
+					"symbols": [
+						"createAgency",
+						"createMemoryAgencyStore",
+						"MemoryAgencyStore",
+						"agencyDrizzleSchema",
+						"ActionApproval",
+						"AgencyOptions",
+						"AgencyStore",
+						"ExecutionLease",
+						"manifest"
+					]
+				}
+			],
+			"date": "2026-12-22",
+			"version": "0.9.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "createAuthzenPolicyDecisionPoint gives up on an evaluation after timeoutMs, a new AuthzenClientOptions member (default 10 s), instead of waiting forever, so a decision point that never answers can't hold every action; a failed evaluation's error carries the HTTP status",
 					"symbols": [

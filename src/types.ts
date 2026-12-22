@@ -69,6 +69,7 @@ export type ActionDecision =
     });
 
 export type ActionApproval = {
+  policyRevision?: string;
   actionId: string;
   approvalId: string;
   approvedAt: number;
@@ -90,6 +91,9 @@ export type ActionRejection = {
 };
 
 export type ExecutionLease = {
+  policyRevision: string;
+  approvalId?: string;
+  replay?: boolean;
   actionId: string;
   bindingDigest: string;
   consumedAt?: number;
@@ -124,26 +128,64 @@ export type PolicyDecisionPoint = {
   ) => Promise<ActionDecision> | ActionDecision;
 };
 
-export type AgencyStore = {
-  consumeLease: (leaseId: string, consumedAt: number) => Promise<boolean>;
-  getAction: (actionId: string) => Promise<ActionRequest | undefined>;
-  getApproval: (actionId: string) => Promise<ActionApproval | undefined>;
-  getRejection: (actionId: string) => Promise<ActionRejection | undefined>;
-  getLease: (leaseId: string) => Promise<ExecutionLease | undefined>;
-  listActions: (actorId?: string) => Promise<ReadonlyArray<ActionRequest>>;
-  listApprovals: (actorId?: string) => Promise<ReadonlyArray<ActionApproval>>;
-  listLeases: (actorId?: string) => Promise<ReadonlyArray<ExecutionLease>>;
-  listReceipts: (actorId?: string) => Promise<ReadonlyArray<ActionReceipt>>;
-  listRejections: (actorId?: string) => Promise<ReadonlyArray<ActionRejection>>;
-  saveAction: (action: ActionRequest) => Promise<void>;
-  /** Atomically stores the first approval or rejection for an action. */
-  saveApproval: (approval: ActionApproval) => Promise<boolean>;
-  saveLease: (lease: ExecutionLease) => Promise<void>;
-  saveReceipt: (receipt: ActionReceipt) => Promise<void>;
-  /** Atomically stores the first approval or rejection for an action. */
-  saveRejection: (rejection: ActionRejection) => Promise<boolean>;
+export type ActionReview = {
+  leaseId: string;
+  operator: string;
+  reason: string;
+  evidence: string;
+  decision: "confirm" | "no-effect";
 };
-
+export type AgencyJournal = {
+  action: ActionRequest;
+  tenantId: string;
+  revision: number;
+  binding: string;
+  policyRevision: string;
+  approval?: ActionApproval;
+  approvals: ActionApproval[];
+  rejection?: ActionRejection;
+  leases: ExecutionLease[];
+  attempt?: {
+    leaseId: string;
+    executor: string;
+    startedAt: number;
+    costs?: readonly Money[];
+  };
+  completion?: { key: string; receipt: ActionReceipt };
+  reviews: (ActionReview & { at: number })[];
+  needsApproval: boolean;
+};
+export type AgencyStore = {
+  read(tenantId: string, id: string): Promise<AgencyJournal | undefined>;
+  list(tenantId: string, agentId?: string): Promise<AgencyJournal[]>;
+  commit(row: AgencyJournal, previous: number): Promise<boolean>;
+};
+export type AgencyAccess = {
+  policyRevision?: string;
+  priorReview?: ActionReview;
+  operation:
+    | "request"
+    | "approve"
+    | "reject"
+    | "issue"
+    | "execute"
+    | "review"
+    | "inspect"
+    | "replay";
+  tenantId: string;
+  action?: ActionRequest;
+  agentId?: string;
+  executor?: string;
+  leaseId?: string;
+  review?: ActionReview;
+  approval?: ActionApproval;
+  rejection?: ActionRejection;
+  resultDigest?: string;
+};
+export type AgencyResults = {
+  save(key: string, value: unknown): Promise<void>;
+  load(key: string): Promise<unknown>;
+};
 export type AgencyEvent =
   | { action: ActionRequest; type: "action.requested" }
   | { actionId: string; approval: ActionApproval; type: "action.approved" }
@@ -153,6 +195,10 @@ export type AgencyEvent =
   | { actionId: string; rejection: ActionRejection; type: "action.rejected" };
 
 export type AgencyOptions = {
+  tenantId: string;
+  authorize: (input: AgencyAccess) => boolean | Promise<boolean>;
+  policyRevision: (action: ActionRequest) => string | Promise<string>;
+  results: AgencyResults;
   control?: { assertActive: (agentId: string) => Promise<void> | void };
   delegations?: {
     assertAllows: (
