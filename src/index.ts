@@ -48,6 +48,8 @@ export {
   agencyPostgresMigrations,
   agencyPostgresSchemaSql,
   createPostgresAgencyStore,
+  createPostgresAgencyResults,
+  agencyResultsSql,
   createPostgresAgentDelegationStore,
   createPostgresAgentControlStore,
   createPostgresHandoffReplayStore,

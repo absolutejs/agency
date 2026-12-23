@@ -201,3 +201,84 @@ test("changed or missing protected output never reruns the action", async () => 
   ).rejects.toThrow();
   expect(calls).toBe(1);
 });
+
+test("live permission and exact receipt inspection survive a restart", async () => {
+  let revision = "one";
+  const o = { ...options(), policyRevision: () => revision };
+  const a = createAgency(o),
+    b = createAgency(o);
+  const {
+    action: { actionId },
+  } = await a.request(input);
+  const l = await a.issueLease(actionId);
+  const check = () => b.checkLease("t", actionId, l.leaseId, "worker");
+  expect(await check()).toBe(l.expiresAt);
+  await expect(
+    b.checkLease("other", actionId, l.leaseId, "worker"),
+  ).rejects.toThrow();
+  const { receipt } = await a.execute({
+    ...l,
+    executor: "worker",
+    run: async () => {
+      await check();
+      revision = "two";
+      await expect(check()).rejects.toThrow();
+      return "result";
+    },
+  });
+  expect((await b.inspectAttempt("t", actionId, l.leaseId)).receipt).toEqual(
+    receipt,
+  );
+  await expect(check()).rejects.toThrow();
+  o.results.load = async () => ({ value: "wrong" });
+  await expect(b.inspectAttempt("t", actionId, l.leaseId)).rejects.toThrow();
+});
+test.skipIf(!url)(
+  "PostgreSQL protected objects are immutable, tenant scoped and context bound",
+  async () => {
+    const { agencyResultsSql, createPostgresAgencyResults } =
+      await import("../src");
+    const db = new SQL(url!);
+    try {
+      await db
+        .unsafe(
+          "CREATE SCHEMA IF NOT EXISTS protectedtest;" +
+            agencyResultsSql("protectedtest"),
+        )
+        .simple();
+      const objects = new Map<string, unknown>();
+      const store = (tenantId: string) =>
+        createPostgresAgencyResults({
+          tenantId,
+          namespace: "protectedtest",
+          client: {
+            async query<Row>(s: string, args: readonly unknown[] = []) {
+              const rows = (await db.unsafe(s, [...args])) as Row[];
+              return { rows, rowCount: rows.length };
+            },
+          },
+          codec: {
+            async seal(context, value) {
+              const id = crypto.randomUUID();
+              objects.set(context + id, value);
+              return id;
+            },
+            async open(context, id) {
+              if (!objects.has(context + id)) throw Error();
+              return objects.get(context + id);
+            },
+          },
+        });
+      await store("a").save("key", { x: "private" });
+      expect(await store("a").load("key")).toEqual({ x: "private" });
+      await expect(store("a").save("key", {})).rejects.toThrow();
+      await expect(store("b").load("key")).rejects.toThrow();
+      await db.unsafe(
+        "UPDATE protectedtest.protected_results SET object_key='other'",
+      );
+      await expect(store("a").load("other")).rejects.toThrow();
+    } finally {
+      await db.close();
+    }
+  },
+);

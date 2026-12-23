@@ -521,6 +521,64 @@ export const createAgency = ({
       ),
     };
   }
+  // Exact lease supervision.
+  /** Live check for the issuing tenant, including in-flight work. Never extends a lease. */
+  async function checkLease(
+    expectedTenant: string,
+    actionId: string,
+    leaseId: string,
+    executor: string,
+  ) {
+    text(executor);
+    guard(tenantId === expectedTenant);
+    const row = await read(actionId),
+      lease = row.leases.find((l) => l.leaseId === leaseId);
+    guard(
+      lease &&
+        !lease.replay &&
+        !row.completion &&
+        (row.attempt
+          ? row.attempt.leaseId === leaseId && row.attempt.executor === executor
+          : lease.consumedAt === undefined),
+    );
+    await permit({
+      operation: "execute",
+      action: row.action,
+      executor,
+      leaseId,
+    });
+    const { expiry } = await eligible(row, lease);
+    guard((await read(actionId)).revision === row.revision && clock() < expiry);
+    return expiry;
+  }
+  /** Read one outcome without issuing a replay lease or disclosing the result. */
+  async function inspectAttempt(
+    expectedTenant: string,
+    actionId: string,
+    leaseId: string,
+  ) {
+    guard(expectedTenant === tenantId);
+    text(leaseId);
+    const row = await read(actionId);
+    await permit({ operation: "inspect", action: row.action, leaseId });
+    const receipt = row.completion?.receipt;
+    if (receipt?.leaseId === leaseId) {
+      const box = copy(await results.load(row.completion!.key));
+      guard(
+        (await digest(box)) === receipt.resultDigest,
+        "Protected result unavailable",
+      );
+    }
+    return copy({
+      action: row.action,
+      receipt: receipt?.leaseId === leaseId ? receipt : undefined,
+      pending: row.attempt?.leaseId === leaseId ? row.attempt : undefined,
+      review: row.reviews.find((r) => r.leaseId === leaseId),
+      unused: row.leases.some(
+        (l) => l.leaseId === leaseId && l.consumedAt === undefined,
+      ),
+    });
+  }
   async function getAction(id: string) {
     const { action } = await read(id);
     await permit({ operation: "inspect", action });
@@ -528,6 +586,8 @@ export const createAgency = ({
   }
   return {
     approve,
+    checkLease,
+    inspectAttempt,
     execute,
     getAction,
     inspect,

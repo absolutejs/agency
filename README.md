@@ -193,3 +193,18 @@ Use one host business key across retries. Agency scopes it by tenant, user and a
 Supply durable confidential results.save and results.load with immutable keys. Store the exact supplied envelope and verify access outside the model. Use JSON-safe values up to 8 MiB or a protected reference. Use createMemoryAgencyResults only with synthetic data. An unavailable or altered result fails closed. Retain referenced outputs and clean orphan writes only after reconciliation.
 
 After a handler failure or an interrupted completion, inspect pending claims. Never retry automatically. Quiesce the original worker and verify the provider outcome before calling review(actionId, {leaseId, operator, reason, evidence, decision: "confirm", result}). For verified no effect use decision "no-effect" without result, then provide a fresh approval. The journal records review evidence and receipts separately from protected outputs.
+
+### Supervised execution in 0.9.1
+
+Use checkLease(tenant, actionId, leaseId, executor) before dispatch and
+during execution. It checks current policy and permissions without extending
+the deadline. inspectAttempt(tenant, actionId, leaseId) checks one exact
+receipt against protected storage without reissuing execution authority.
+An absent receipt does not establish that an action had no effect.
+
+After the normal migrations run agencyResultsSql(namespace) once. Configure
+createPostgresAgencyResults with the same tenant, namespace, client and a
+host-owned authenticated encryption codec. Bind the entire supplied context
+as associated data. Keep old keys available for reads. Existing result
+references need their original store or verified offline transfer before
+cutover. Retain unreferenced objects for review after an interrupted commit.

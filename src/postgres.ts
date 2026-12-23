@@ -275,3 +275,63 @@ export const createPostgresAgentDelegationStore = ({
     },
   };
 };
+
+export function agencyResultsSql(namespace = "agency") {
+  return (
+    "CREATE TABLE IF NOT EXISTS " +
+    namespaceOf(namespace) +
+    ".protected_results(tenant_id text NOT NULL,object_key text NOT NULL,ciphertext text NOT NULL,PRIMARY KEY(tenant_id,object_key));"
+  );
+}
+/** Require a host codec with authenticated encryption and object-bound context. */
+export function createPostgresAgencyResults({
+  client,
+  tenantId,
+  namespace = "agency",
+  codec,
+}: {
+  client: AgencySqlClient;
+  tenantId: string;
+  namespace?: string;
+  codec: {
+    seal(context: string, value: unknown): Promise<string>;
+    open(context: string, ciphertext: string): Promise<unknown>;
+  };
+}): import("./types").AgencyResults {
+  const table = namespaceOf(namespace) + ".protected_results";
+  if (
+    !tenantId.trim() ||
+    typeof codec?.seal !== "function" ||
+    typeof codec.open !== "function"
+  )
+    throw Error("Protected result codec required");
+  const context = (key: string) => JSON.stringify([table, tenantId, key]);
+  return {
+    async save(key, value) {
+      const sealed = await codec.seal(context(key), structuredClone(value));
+      if (
+        typeof sealed !== "string" ||
+        !sealed.trim() ||
+        Buffer.byteLength(sealed) > 8388608
+      )
+        throw Error("Invalid protected result");
+      const result = await client.query(
+        "INSERT INTO " +
+          table +
+          " (tenant_id,object_key,ciphertext) VALUES ($1,$2,$3) RETURNING object_key",
+        [tenantId, key, sealed],
+      );
+      if (result.rowCount !== 1) throw Error("Protected result unavailable");
+    },
+    async load(key) {
+      const result = await client.query<{ ciphertext: string }>(
+        "SELECT ciphertext FROM " +
+          table +
+          " WHERE tenant_id=$1 AND object_key=$2",
+        [tenantId, key],
+      );
+      if (result.rows.length !== 1) throw Error("Protected result unavailable");
+      return codec.open(context(key), result.rows[0]!.ciphertext);
+    },
+  };
+}

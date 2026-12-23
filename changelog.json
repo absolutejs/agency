@@ -5,6 +5,23 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Check live execution leases and exact protected receipts with optional PostgreSQL result storage.",
+					"symbols": [
+						"createAgency",
+						"Agency",
+						"agencyResultsSql",
+						"createPostgresAgencyResults",
+						"manifest"
+					]
+				}
+			],
+			"date": "2026-12-23",
+			"version": "0.9.1"
+		},
+		{
+			"changes": [
+				{
 					"kind": "breaking",
 					"migration": {
 						"instruction": "Migrate to the scoped journal, reissue pending work after review, bind policy revisions and supply protected output storage.",
