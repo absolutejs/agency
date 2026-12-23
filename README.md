@@ -208,3 +208,15 @@ host-owned authenticated encryption codec. Bind the entire supplied context
 as associated data. Keep old keys available for reads. Existing result
 references need their original store or verified offline transfer before
 cutover. Retain unreferenced objects for review after an interrupted commit.
+
+### Protected storage codec
+
+createAgencyWebCryptoCodec({activeKeyId, keys}) accepts a map of
+non-exportable AES-256-GCM CryptoKeys. Use separate rings for Queue
+approved requests and Agency results. Provision durable keys on the
+host. Never generate a new ring on worker restart. Use a unique ID
+per key, add the next key before switching writers, and retain previous
+read keys until all dependent objects and backups have expired or been
+migrated. Rewrap Queue requests under review before retiring a key.
+The codec binds the supplied context and accepts round-trippable JSON
+up to 4 MiB. A managed key service can implement AgencyCodec directly.
