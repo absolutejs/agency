@@ -178,6 +178,21 @@ control-source names only, never an action, agent, user or reason. Options:
 `createAuthzenPolicyDecisionPoint` now gives up on an evaluation after
 `timeoutMs` (default 10 s), and its error carries the HTTP `status`.
 
+## Apps that may not create schemas
+
+On a shared database an app usually owns one schema and may not make more. Pass
+a prefix instead of a schema name, to the SQL and to every store:
+
+```ts
+const tables = { prefix: "agency" };
+
+agencyPostgresSchemaSql(tables);
+// and `namespace: tables` when you create a store
+```
+
+The tables are then made in the connection's own schema, as `agency_…`. A prefix
+is at most 16 lowercase letters, digits and underscores.
+
 ## License
 
 Business Source License 1.1. Production use is free except offering it as a competing hosted AI agent authorization, tool-permission or human-approval service; see the Additional Use Grant in [LICENSE](./LICENSE). Converts to Apache 2.0 on December 9, 2030.
