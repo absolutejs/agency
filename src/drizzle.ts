@@ -1,3 +1,4 @@
+import { tablesOf, type AgencyTables } from "./tables";
 import { createPostgresAgencyStore } from "./postgres";
 import { AgencyRefusedError } from "./errors";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -6,6 +7,7 @@ import {
   customType,
   index,
   pgSchema,
+  pgTable,
   text,
   type AnyPgColumn,
   type PgAsyncDatabase,
@@ -33,16 +35,11 @@ const portableJsonb = customType<{ data: unknown; driverData: unknown }>({
 const encodedJsonb = <Value>(value: Value) =>
   sql<Value>`${JSON.stringify(value)}::text::jsonb`;
 
-const namespaceOf = (namespace: string) => {
-  if (!/^[a-z_][a-z0-9_]*$/.test(namespace))
-    throw new Error("Agency PostgreSQL namespace must be a simple identifier");
-  return namespace;
-};
-
-export const agencyDrizzleSchema = (namespace = "agency") => {
-  const schema = pgSchema(namespaceOf(namespace));
-  const actions = schema.table(
-    "actions",
+export const agencyDrizzleSchema = (namespace: AgencyTables = "agency") => {
+  const { own, schema } = tablesOf(namespace);
+  const table = (schema ? pgSchema(schema).table : pgTable) as typeof pgTable;
+  const actions = table(
+    `${own}actions`,
     {
       action_id: text().primaryKey(),
       actor_id: text().notNull(),
@@ -50,13 +47,13 @@ export const agencyDrizzleSchema = (namespace = "agency") => {
       data: portableJsonb().$type<ActionRequest>().notNull(),
     },
     (table) => [
-      index("actions_actor_created_idx").on(
+      index(`${own}actions_actor_created_idx`).on(
         table.actor_id,
         table.created_at.desc(),
       ),
     ],
   );
-  const approvals = schema.table("approvals", {
+  const approvals = table(`${own}approvals`, {
     action_id: text()
       .primaryKey()
       .references(() => actions.action_id, { onDelete: "cascade" }),
@@ -64,7 +61,7 @@ export const agencyDrizzleSchema = (namespace = "agency") => {
     approved_at: bigint({ mode: "number" }).notNull(),
     data: portableJsonb().$type<ActionApproval>().notNull(),
   });
-  const rejections = schema.table("rejections", {
+  const rejections = table(`${own}rejections`, {
     action_id: text()
       .primaryKey()
       .references(() => actions.action_id, { onDelete: "cascade" }),
@@ -72,7 +69,7 @@ export const agencyDrizzleSchema = (namespace = "agency") => {
     data: portableJsonb().$type<ActionRejection>().notNull(),
     rejected_at: bigint({ mode: "number" }).notNull(),
   });
-  const leases = schema.table("leases", {
+  const leases = table(`${own}leases`, {
     action_id: text()
       .notNull()
       .references(() => actions.action_id, { onDelete: "cascade" }),
@@ -82,7 +79,7 @@ export const agencyDrizzleSchema = (namespace = "agency") => {
     issued_at: bigint({ mode: "number" }).notNull(),
     lease_id: text().primaryKey(),
   });
-  const receipts = schema.table("receipts", {
+  const receipts = table(`${own}receipts`, {
     action_id: text()
       .notNull()
       .references(() => actions.action_id, { onDelete: "cascade" }),
@@ -91,21 +88,21 @@ export const agencyDrizzleSchema = (namespace = "agency") => {
     data: portableJsonb().$type<ActionReceipt>().notNull(),
     receipt_id: text().primaryKey(),
   });
-  const killSwitches = schema.table("kill_switches", {
+  const killSwitches = table(`${own}kill_switches`, {
     activated_at: bigint({ mode: "number" }).notNull(),
     agent_id: text().primaryKey(),
     data: portableJsonb().$type<AgentKillSwitch>().notNull(),
   });
-  const handoffNonces = schema.table(
-    "handoff_nonces",
+  const handoffNonces = table(
+    `${own}handoff_nonces`,
     {
       expires_at: bigint({ mode: "number" }).notNull(),
       nonce_hash: text().primaryKey(),
     },
-    (table) => [index("handoff_nonces_expiry_idx").on(table.expires_at)],
+    (table) => [index(`${own}handoff_nonces_expiry_idx`).on(table.expires_at)],
   );
-  const delegations = schema.table(
-    "delegations",
+  const delegations = table(
+    `${own}delegations`,
     {
       data: portableJsonb().$type<AgentDelegation>().notNull(),
       delegation_id: text().primaryKey(),
@@ -118,20 +115,20 @@ export const agencyDrizzleSchema = (namespace = "agency") => {
       subject_agent_id: text().notNull(),
     },
     (table) => [
-      index("delegations_subject_idx").on(
+      index(`${own}delegations_subject_idx`).on(
         table.subject_agent_id,
         table.expires_at.desc(),
       ),
-      index("delegations_issuer_idx").on(
+      index(`${own}delegations_issuer_idx`).on(
         table.issuer_agent_id,
         table.expires_at.desc(),
       ),
-      index("delegations_parent_idx").on(table.parent_delegation_id),
+      index(`${own}delegations_parent_idx`).on(table.parent_delegation_id),
     ],
   );
 
   return {
-    journal: schema.table("action_journal", {
+    journal: table(`${own}action_journal`, {
       action_id: text().primaryKey(),
       tenant_id: text().notNull(),
       actor_id: text().notNull(),
@@ -151,7 +148,7 @@ export const agencyDrizzleSchema = (namespace = "agency") => {
 
 export const createDrizzleAgencyStore = <DB extends AnyPgDatabase>(
   db: DB,
-  options: { namespace?: string } = {},
+  options: { namespace?: AgencyTables } = {},
 ): AgencyStore => {
   return createPostgresAgencyStore({
     namespace: options.namespace,
@@ -174,7 +171,7 @@ export const createDrizzleAgencyStore = <DB extends AnyPgDatabase>(
 };
 export const createDrizzleAgentControlStore = <DB extends AnyPgDatabase>(
   db: DB,
-  options: { namespace?: string } = {},
+  options: { namespace?: AgencyTables } = {},
 ): AgentControlStore => {
   const { killSwitches } = agencyDrizzleSchema(options.namespace);
   return {
@@ -210,7 +207,7 @@ export const createDrizzleAgentControlStore = <DB extends AnyPgDatabase>(
 
 export const createDrizzleHandoffReplayStore = <DB extends AnyPgDatabase>(
   db: DB,
-  options: { namespace?: string; now?: () => number } = {},
+  options: { namespace?: AgencyTables; now?: () => number } = {},
 ): HandoffReplayStore => {
   const { handoffNonces } = agencyDrizzleSchema(options.namespace);
   const now = options.now ?? Date.now;
@@ -229,7 +226,7 @@ export const createDrizzleHandoffReplayStore = <DB extends AnyPgDatabase>(
 
 export const createDrizzleAgentDelegationStore = <DB extends AnyPgDatabase>(
   db: DB,
-  options: { namespace?: string } = {},
+  options: { namespace?: AgencyTables } = {},
 ): AgentDelegationStore => {
   const { delegations } = agencyDrizzleSchema(options.namespace);
   return {

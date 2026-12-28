@@ -6,6 +6,38 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Tables can live under a prefix in the connection's own schema, for an app that may not create schemas",
+					"symbols": [
+						"AgencyTables"
+					]
+				},
+				{
+					"kind": "changed",
+					"summary": "Take { prefix } as well as a schema name; nothing changes for current callers",
+					"symbols": [
+						"agencyDrizzleSchema",
+						"createDrizzleAgencyStore",
+						"createDrizzleAgentControlStore",
+						"createDrizzleAgentDelegationStore",
+						"createDrizzleHandoffReplayStore",
+						"agencyPostgresMigrations",
+						"agencyPostgresSchemaSql",
+						"createPostgresAgencyStore",
+						"createPostgresAgencyResults",
+						"agencyResultsSql",
+						"createPostgresAgentDelegationStore",
+						"createPostgresAgentControlStore",
+						"createPostgresHandoffReplayStore"
+					]
+				}
+			],
+			"date": "2026-12-28",
+			"version": "0.9.3"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Protect approved requests and results with a context-bound Web Crypto key ring.",
 					"symbols": [
 						"createAgencyWebCryptoCodec",

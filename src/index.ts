@@ -85,3 +85,4 @@ export type {
   PolicyEvaluation,
 } from "./types";
 export { createAgencyWebCryptoCodec, type AgencyCodec } from "./codec";
+export type { AgencyTables } from "./tables";
